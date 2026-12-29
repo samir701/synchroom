@@ -1,0 +1,220 @@
+// SyncRoom Prisma Schema — Phase 02: Database Architecture
+// PostgreSQL relational schema for SyncRoom.
+// Application APIs, auth flows, and real-time business logic are deferred to future phases.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ============================================================================
+// Enums
+// ============================================================================
+
+enum RoomRole {
+  OWNER
+  MEMBER
+}
+
+enum PlaybackStatus {
+  PLAYING
+  PAUSED
+  BUFFERING
+  ENDED
+}
+
+enum FriendStatus {
+  PENDING
+  ACCEPTED
+  BLOCKED
+}
+
+enum AccountStatus {
+  ACTIVE
+  DISABLED
+  DELETED
+}
+
+enum RoomStatus {
+  ACTIVE
+  CLOSED
+}
+
+// ============================================================================
+// Models
+// ============================================================================
+
+/// Represents an authenticated SyncRoom application user.
+/// `supabaseId` is stored independently from the internal application UUID.
+model User {
+  id            String        @id @default(uuid()) @db.Uuid
+  supabaseId    String        @unique @map("supabase_id")
+  email         String        @unique
+  accountStatus AccountStatus @default(ACTIVE) @map("account_status")
+  lastSeenAt    DateTime?     @map("last_seen_at")
+  createdAt     DateTime      @default(now()) @map("created_at")
+  updatedAt     DateTime      @updatedAt @map("updated_at")
+
+  profile                UserProfile?
+  ownedRooms             Room[]          @relation("RoomOwner")
+  roomMemberships        RoomMember[]
+  addedQueueItems        QueueItem[]     @relation("QueueItemAddedBy")
+  updatedPlaybackStates  PlaybackState[] @relation("PlaybackStateUpdatedBy")
+  chatMessages           ChatMessage[]   @relation("ChatMessageSender")
+  sentFriendRequests     UserFriend[]    @relation("FriendRequester")
+  receivedFriendRequests UserFriend[]    @relation("FriendReceiver")
+
+  @@map("users")
+}
+
+/// Public profile details linked one-to-one with a User.
+model UserProfile {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @unique @map("user_id") @db.Uuid
+  username    String   @unique @db.VarChar(32)
+  displayName String   @map("display_name") @db.VarChar(64)
+  avatarUrl   String?  @map("avatar_url")
+  bio         String?  @db.VarChar(500)
+  preferences Json?    @default("{\"theme\":\"dark\",\"notificationsEnabled\":true,\"profileVisibility\":\"PUBLIC\",\"compactMode\":false}")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_profiles")
+}
+
+/// Collaborative listening room owned by a User.
+model Room {
+  id          String     @id @default(uuid()) @db.Uuid
+  name        String     @db.VarChar(100)
+  code        String     @unique @db.VarChar(16)
+  description String?    @db.VarChar(500)
+  ownerId     String     @map("owner_id") @db.Uuid
+  isPrivate   Boolean    @default(true) @map("is_private")
+  status      RoomStatus @default(ACTIVE)
+  maxMembers  Int        @default(50) @map("max_members")
+  expiresAt   DateTime?  @map("expires_at")
+  createdAt   DateTime   @default(now()) @map("created_at")
+  updatedAt   DateTime   @updatedAt @map("updated_at")
+
+  owner         User           @relation("RoomOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  members       RoomMember[]
+  queueItems    QueueItem[]
+  playbackState PlaybackState?
+  chatMessages  ChatMessage[]
+
+  @@index([ownerId])
+  @@index([code])
+  @@index([status])
+  @@index([createdAt])
+  @@map("rooms")
+}
+
+/// Membership record linking a User to a Room with a role.
+model RoomMember {
+  id           String    @id @default(uuid()) @db.Uuid
+  roomId       String    @map("room_id") @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  role         RoomRole  @default(MEMBER)
+  joinedAt     DateTime  @default(now()) @map("joined_at")
+  lastActiveAt DateTime? @map("last_active_at")
+
+  room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([roomId, userId])
+  @@index([roomId])
+  @@index([userId])
+  @@map("room_members")
+}
+
+/// Track queued inside a listening room.
+/// `(roomId, position)` uniqueness prevents conflicting queue indices.
+/// Rearranging items later should use a transaction with temporary offset or deferred update.
+model QueueItem {
+  id              String   @id @default(uuid()) @db.Uuid
+  roomId          String   @map("room_id") @db.Uuid
+  videoId         String   @map("video_id") @db.VarChar(32)
+  title           String   @db.VarChar(255)
+  channelTitle    String   @map("channel_title") @db.VarChar(255)
+  thumbnailUrl    String?  @map("thumbnail_url")
+  durationSeconds Int?     @map("duration_seconds")
+  position        Int
+  addedById       String   @map("added_by_id") @db.Uuid
+  addedAt         DateTime @default(now()) @map("added_at")
+
+  room    Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  addedBy User @relation("QueueItemAddedBy", fields: [addedById], references: [id], onDelete: Cascade)
+
+  @@unique([roomId, position])
+  @@index([roomId])
+  @@index([position])
+  @@index([addedById])
+  @@map("queue_items")
+}
+
+/// Authoritative server-side playback state for a room (at most one per room).
+model PlaybackState {
+  id              String         @id @default(uuid()) @db.Uuid
+  roomId          String         @unique @map("room_id") @db.Uuid
+  videoId         String?        @map("video_id") @db.VarChar(32)
+  queueItemId     String?        @map("queue_item_id") @db.Uuid
+  trackTitle      String?        @map("track_title") @db.VarChar(255)
+  channelTitle    String?        @map("channel_title") @db.VarChar(255)
+  lastCommandId   String?        @map("last_command_id") @db.VarChar(80)
+  status          PlaybackStatus @default(PAUSED)
+  positionSeconds Float          @default(0) @map("position_seconds")
+  serverTimestamp DateTime       @default(now()) @map("server_timestamp")
+  version         Int            @default(0)
+  updatedById     String?        @map("updated_by_id") @db.Uuid
+  updatedAt       DateTime       @updatedAt @map("updated_at")
+
+  room      Room  @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  updatedBy User? @relation("PlaybackStateUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([updatedById])
+  @@map("playback_states")
+}
+
+/// Chat message belonging to a room, indexed for paginated history queries.
+model ChatMessage {
+  id        String   @id @default(uuid()) @db.Uuid
+  roomId    String   @map("room_id") @db.Uuid
+  senderId  String   @map("sender_id") @db.Uuid
+  content   String   @db.VarChar(2000)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  room   Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  sender User @relation("ChatMessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([roomId])
+  @@index([senderId])
+  @@index([createdAt])
+  @@index([roomId, createdAt])
+  @@map("chat_messages")
+}
+
+/// Directed friendship / block relationship between two users.
+/// Self-friendship is prevented via a PostgreSQL CHECK constraint in migration SQL.
+model UserFriend {
+  id          String       @id @default(uuid()) @db.Uuid
+  requesterId String       @map("requester_id") @db.Uuid
+  receiverId  String       @map("receiver_id") @db.Uuid
+  status      FriendStatus @default(PENDING)
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+
+  requester User @relation("FriendRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  receiver  User @relation("FriendReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  @@unique([requesterId, receiverId])
+  @@index([requesterId])
+  @@index([receiverId])
+  @@map("user_friends")
+}

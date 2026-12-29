@@ -1,0 +1,18 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "version": 2,
+  "installCommand": "npm ci",
+  "buildCommand": "npm run prisma:generate && npm run build",
+  "functions": {
+    "api/index.ts": {
+      "maxDuration": 30,
+      "excludeFiles": "{tests/**,scripts/**,docs/**,*.md,render.yaml}"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/((?!api/index$).*)",
+      "destination": "/api/index"
+    }
+  ]
+}
