@@ -54,7 +54,7 @@ function QueuePanelView({
   }
 
   return (
-    <Card className="p-6">
+    <Card className="p-4 sm:p-6">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <ListMusic className="h-5 w-5 text-blue-400" />
@@ -125,13 +125,13 @@ function QueuePanelView({
           {items.map((item, index) => (
             <li
               key={item.id}
-              className="flex items-center gap-3 rounded-xl border border-slate-800/80 bg-[#060a18]/75 p-2.5"
+              className="flex flex-wrap items-center gap-2.5 rounded-xl border border-slate-800/80 bg-[#060a18]/75 p-2.5 sm:flex-nowrap sm:gap-3"
             >
-              <span className="w-6 shrink-0 text-center font-mono text-xs text-slate-500">
+              <span className="w-5 shrink-0 text-center font-mono text-xs text-slate-500 sm:w-6">
                 {index + 1}
               </span>
 
-              <div className="relative h-12 w-20 shrink-0 overflow-hidden rounded-lg bg-slate-900">
+              <div className="relative h-11 w-16 shrink-0 overflow-hidden rounded-lg bg-slate-900 sm:h-12 sm:w-20">
                 {item.thumbnailUrl && (
                   <img
                     src={item.thumbnailUrl}
@@ -149,11 +149,11 @@ function QueuePanelView({
               <div className="min-w-0 flex-1">
                 <p className="line-clamp-1 text-sm font-medium text-white">{item.title}</p>
                 <p className="mt-0.5 truncate text-xs text-slate-400">
-                  {item.channelTitle} Â· added by @{item.addedBy.username}
+                  {item.channelTitle} · added by @{item.addedBy.username}
                 </p>
               </div>
 
-              <div className="flex shrink-0 items-center gap-1">
+              <div className="ml-auto flex shrink-0 items-center gap-1">
                 {isOwner && (
                   <>
                     <Button

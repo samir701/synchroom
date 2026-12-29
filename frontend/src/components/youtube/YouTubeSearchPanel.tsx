@@ -75,7 +75,7 @@ function YouTubeSearchPanelView({
   }
 
   return (
-    <Card className="p-6">
+    <Card className="p-4 sm:p-6">
       <div className="mb-4">
         <h2 className="text-lg font-semibold text-white">Search Music</h2>
         <p className="text-xs text-slate-400">
@@ -83,8 +83,8 @@ function YouTubeSearchPanelView({
         </p>
       </div>
 
-      <form onSubmit={handleSubmit} className="flex gap-2.5" noValidate>
-        <div className="relative flex-1">
+      <form onSubmit={handleSubmit} className="flex flex-col gap-2.5 sm:flex-row" noValidate>
+        <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
           <Input
             aria-label="Search YouTube songs"
@@ -141,7 +141,7 @@ function YouTubeSearchPanelView({
             return (
               <div
                 key={item.videoId}
-                className={`group flex w-full items-center gap-2.5 rounded-xl border p-2.5 transition-all ${
+                className={`group flex w-full flex-wrap items-center gap-2.5 rounded-xl border p-2.5 transition-all sm:flex-nowrap ${
                   isActive
                     ? 'border-blue-500/60 bg-blue-500/10'
                     : 'border-slate-800/80 bg-[#060a18]/70 hover:border-slate-700 hover:bg-slate-800/40'
@@ -152,7 +152,7 @@ function YouTubeSearchPanelView({
                   onClick={() => onSelectVideo(item)}
                   className="flex min-w-0 flex-1 items-center gap-3 text-left"
                 >
-                  <div className="relative h-14 w-24 shrink-0 overflow-hidden rounded-lg bg-slate-900">
+                  <div className="relative h-12 w-20 shrink-0 overflow-hidden rounded-lg bg-slate-900 sm:h-14 sm:w-24">
                     {item.thumbnailUrl && (
                       <img
                         src={item.thumbnailUrl}
@@ -177,7 +177,7 @@ function YouTubeSearchPanelView({
                   </div>
                 </button>
 
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="ml-auto flex shrink-0 items-center gap-1.5">
                   {onAddToQueue && (
                     <Button
                       type="button"

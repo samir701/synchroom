@@ -275,7 +275,7 @@ export function RoomPage() {
   }
 
   return (
-    <div className="mx-auto max-w-[88rem] space-y-5 px-4 py-7 sm:px-7 lg:py-9">
+    <div className="mx-auto w-full max-w-[96rem] space-y-5 px-3 py-6 sm:px-6 lg:px-8 lg:py-8 2xl:px-12">
       <Link
         to="/dashboard"
         className="inline-flex items-center gap-1.5 text-sm text-slate-400 hover:text-white"
@@ -398,14 +398,22 @@ export function RoomPage() {
         </div>
 
         {/* Invite Link */}
-        <div className="mt-6 flex flex-col gap-3 rounded-xl border border-slate-800 bg-[#060a18]/80 p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0">
+        <div className="mt-6 flex flex-col gap-3 rounded-xl border border-slate-800 bg-[#060a18]/80 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:p-4">
+          <div className="min-w-0 flex-1">
             <p className="text-xs font-medium uppercase tracking-wider text-slate-500">
               Invitation Code & Link
             </p>
-            <p className="mt-1 truncate font-mono text-sm text-blue-300">{room.inviteUrl}</p>
+            <p className="mt-1 break-all font-mono text-xs text-blue-300 sm:truncate sm:text-sm">
+              {room.inviteUrl}
+            </p>
           </div>
-          <Button type="button" variant="secondary" size="sm" onClick={handleCopyInvite}>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={handleCopyInvite}
+            className="w-full shrink-0 sm:w-auto"
+          >
             {copied ? (
               <>
                 <Check className="h-4 w-4 text-emerald-400" />
@@ -490,8 +498,8 @@ export function RoomPage() {
       </Card>
 
       {/* Embedded YouTube Player, Queue & Search */}
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1.55fr)_minmax(20rem,0.85fr)]">
-        <div className="space-y-5">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.55fr)_minmax(22rem,0.85fr)] 2xl:grid-cols-[minmax(0,1.65fr)_minmax(24rem,0.9fr)]">
+        <div className="min-w-0 space-y-5">
           <YouTubePlayerPanel
             player={player}
             isOwner={room.isOwner}
@@ -520,7 +528,7 @@ export function RoomPage() {
             onPlayNext={handlePlayNext}
           />
         </div>
-        <div className="">
+        <div className="min-w-0">
           <YouTubeSearchPanel
             activeVideoId={player.videoId}
             queueBusy={queue.mutating}

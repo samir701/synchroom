@@ -77,11 +77,11 @@ export function ProfilePage() {
   });
 
   return (
-    <div className="mx-auto max-w-4xl px-6 py-12 md:py-16">
+    <div className="mx-auto w-full max-w-4xl px-4 py-8 sm:px-6 sm:py-12 md:py-16">
       <Card className="overflow-hidden">
         <div className="h-28 bg-gradient-to-r from-blue-600/30 via-indigo-600/25 to-violet-600/30" />
 
-        <div className="px-6 pb-8 sm:px-8">
+        <div className="px-4 pb-6 sm:px-8 sm:pb-8">
           <div className="-mt-12 flex flex-wrap items-end justify-between gap-4">
             <div className="flex items-end gap-4">
               <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-full border-4 border-[#0b1124] bg-gradient-to-br from-blue-600/30 to-violet-600/30">
