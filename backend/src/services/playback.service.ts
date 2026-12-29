@@ -1,4 +1,4 @@
-﻿import { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
 import { AppError } from '../utils/appError';
 import { normalizeRoomCode } from '../utils/roomCode';
@@ -172,16 +172,31 @@ async function ensurePlaybackRow(tx: Prisma.TransactionClient, roomId: string) {
   if (existing) {
     return existing;
   }
-  return tx.playbackState.create({
-    data: {
-      roomId,
-      videoId: null,
-      status: 'PAUSED',
-      positionSeconds: 0,
-      serverTimestamp: new Date(),
-      version: 0,
-    },
-  });
+  try {
+    return await tx.playbackState.create({
+      data: {
+        roomId,
+        videoId: null,
+        status: 'PAUSED',
+        positionSeconds: 0,
+        serverTimestamp: new Date(),
+        version: 0,
+      },
+    });
+  } catch (error) {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2002'
+    ) {
+      const concurrent = await tx.playbackState.findUnique({
+        where: { roomId },
+      });
+      if (concurrent) {
+        return concurrent;
+      }
+    }
+    throw error;
+  }
 }
 
 export class StalePlaybackVersionError extends AppError {

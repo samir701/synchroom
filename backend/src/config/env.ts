@@ -1,4 +1,4 @@
-﻿import dotenv from 'dotenv';
+import dotenv from 'dotenv';
 import { z } from 'zod';
 
 dotenv.config();
@@ -16,7 +16,7 @@ const envSchema = z.object({
   SUPABASE_URL: z.string().url().optional(),
   SUPABASE_ANON_KEY: z.string().min(1).optional(),
   SUPABASE_JWT_SECRET: z.string().min(1).optional(),
-  SUPABASE_AUTH_TIMEOUT_MS: z.coerce.number().int().min(250).max(15000).default(3000),
+  SUPABASE_AUTH_TIMEOUT_MS: z.coerce.number().int().min(250).max(15000).default(8000),
   SUPABASE_SERVICE_ROLE_KEY: z.string().min(1).optional(),
   YOUTUBE_API_KEY: z.string().min(1).optional(),
 });

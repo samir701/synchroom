@@ -5,7 +5,8 @@ import type {
   RealtimeEventType,
 } from '../types/realtime.types';
 
-const BROADCAST_TIMEOUT_MS = 3_000;
+const BROADCAST_TIMEOUT_MS = 8_000;
+const BROADCAST_RETRY_DELAY_MS = 200;
 
 export function formatRealtimeChannelTopic(roomCode: string): string {
   return `room:${roomCode.trim().toUpperCase()}`;
@@ -47,37 +48,55 @@ export async function broadcastRoomEvent<TPayload>(params: {
   const envelope = createRealtimeEnvelope(params);
 
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+    if (env.NODE_ENV !== 'test') {
+      console.warn(
+        JSON.stringify({
+          type: 'realtime.broadcast_skipped_missing_config',
+          roomCode: envelope.roomCode,
+          event: envelope.type,
+          eventId: envelope.eventId,
+          hasSupabaseUrl: Boolean(env.SUPABASE_URL),
+          hasServiceRoleKey: Boolean(env.SUPABASE_SERVICE_ROLE_KEY),
+        }),
+      );
+    }
     return { sent: false, envelope };
   }
 
   const endpoint = `${env.SUPABASE_URL.replace(/\/$/, '')}/realtime/v1/api/broadcast`;
   const topic = formatRealtimeChannelTopic(envelope.roomCode);
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), BROADCAST_TIMEOUT_MS);
-
-  try {
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        apikey: env.SUPABASE_SERVICE_ROLE_KEY,
-        Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+  const body = JSON.stringify({
+    messages: [
+      {
+        topic,
+        event: envelope.type,
+        payload: envelope,
+        private: true,
       },
-      body: JSON.stringify({
-        messages: [
-          {
-            topic,
-            event: envelope.type,
-            payload: envelope,
-            private: true,
-          },
-        ],
-      }),
-      signal: controller.signal,
-    });
+    ],
+  });
 
-    if (!response.ok) {
+  const maxAttempts = 2;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), BROADCAST_TIMEOUT_MS);
+
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+          Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+        },
+        body,
+        signal: controller.signal,
+      });
+
+      if (response.ok) {
+        return { sent: true, envelope };
+      }
+
       if (env.NODE_ENV !== 'test') {
         console.warn(
           JSON.stringify({
@@ -86,27 +105,39 @@ export async function broadcastRoomEvent<TPayload>(params: {
             event: envelope.type,
             eventId: envelope.eventId,
             status: response.status,
+            attempt,
           }),
         );
       }
-      return { sent: false, envelope };
-    }
 
-    return { sent: true, envelope };
-  } catch (error) {
-    if (env.NODE_ENV !== 'test') {
-      console.warn(
-        JSON.stringify({
-          type: 'realtime.broadcast_error',
-          topic,
-          event: envelope.type,
-          eventId: envelope.eventId,
-          errorName: error instanceof Error ? error.name : 'UnknownError',
-        }),
-      );
+      // Retry only on transient 5xx or 429 responses
+      if (attempt < maxAttempts && (response.status >= 500 || response.status === 429)) {
+        await new Promise((resolve) => setTimeout(resolve, BROADCAST_RETRY_DELAY_MS));
+        continue;
+      }
+      return { sent: false, envelope };
+    } catch (error) {
+      if (env.NODE_ENV !== 'test') {
+        console.warn(
+          JSON.stringify({
+            type: 'realtime.broadcast_error',
+            topic,
+            event: envelope.type,
+            eventId: envelope.eventId,
+            errorName: error instanceof Error ? error.name : 'UnknownError',
+            attempt,
+          }),
+        );
+      }
+      if (attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, BROADCAST_RETRY_DELAY_MS));
+        continue;
+      }
+      return { sent: false, envelope };
+    } finally {
+      clearTimeout(timer);
     }
-    return { sent: false, envelope };
-  } finally {
-    clearTimeout(timer);
   }
+
+  return { sent: false, envelope };
 }
