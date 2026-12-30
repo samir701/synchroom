@@ -1,0 +1,13 @@
+apply plugin: 'com.android.library'
+apply plugin: 'expo-module-gradle-plugin'
+
+group = 'com.syncroom.pip'
+version = '1.0.0'
+
+android {
+  namespace 'com.syncroom.pip'
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}

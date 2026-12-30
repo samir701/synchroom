@@ -68,6 +68,8 @@ export function useYouTubePlayer(): UseYouTubePlayerReturn {
   const playerInstanceIdRef = useRef(0);
   const progressTimerRef = useRef<number | null>(null);
   const desiredAutoplayRef = useRef(false);
+  const desiredStateRef = useRef<'PLAYING' | 'PAUSED' | null>(null);
+  const enforceUntilRef = useRef(0);
   const autoplayAttemptsRef = useRef(0);
   const lastAutoplayAttemptAtRef = useRef(0);
   const pendingTrackRef = useRef<{
@@ -124,11 +126,13 @@ export function useYouTubePlayer(): UseYouTubePlayerReturn {
     ) => {
       const loadArg =
         startSeconds > 0
-          ? { videoId: track.videoId, startSeconds: Math.floor(startSeconds) }
+          ? { videoId: track.videoId, startSeconds: Math.max(0, startSeconds) }
           : track.videoId;
 
       loadedVideoIdRef.current = track.videoId;
       desiredAutoplayRef.current = autoplay;
+      desiredStateRef.current = autoplay ? 'PLAYING' : 'PAUSED';
+      enforceUntilRef.current = Date.now() + 2500;
       autoplayAttemptsRef.current = 0;
       lastAutoplayAttemptAtRef.current = Date.now();
 
@@ -215,6 +219,15 @@ export function useYouTubePlayer(): UseYouTubePlayerReturn {
             onStateChange: (event) => {
               if (!isCurrentInstance()) return;
               const nextState = mapYouTubePlayerState(event.data);
+              // Re-enforce recent programmatic pause/play if YouTube briefly fires the opposite during buffering
+              if (Date.now() < enforceUntilRef.current && desiredStateRef.current) {
+                if (desiredStateRef.current === 'PAUSED' && nextState === 'PLAYING') {
+                  event.target.pauseVideo();
+                  return;
+                }
+              } else {
+                desiredStateRef.current = null;
+              }
               logPlayerDebug('onStateChange', {
                 instanceId,
                 rawCode: event.data,
@@ -345,6 +358,8 @@ export function useYouTubePlayer(): UseYouTubePlayerReturn {
   const play = useCallback(() => {
     if (!playerRef.current || !isReadyRef.current || !loadedVideoIdRef.current) return;
     desiredAutoplayRef.current = true;
+    desiredStateRef.current = 'PLAYING';
+    enforceUntilRef.current = Date.now() + 1800;
     autoplayAttemptsRef.current = 0;
     lastAutoplayAttemptAtRef.current = Date.now();
     logPlayerDebug('play()', { videoId: loadedVideoIdRef.current });
@@ -353,6 +368,8 @@ export function useYouTubePlayer(): UseYouTubePlayerReturn {
 
   const pause = useCallback(() => {
     desiredAutoplayRef.current = false;
+    desiredStateRef.current = 'PAUSED';
+    enforceUntilRef.current = Date.now() + 1800;
     autoplayAttemptsRef.current = 0;
     stopProgressTimer();
     if (!playerRef.current || !isReadyRef.current || !loadedVideoIdRef.current) return;

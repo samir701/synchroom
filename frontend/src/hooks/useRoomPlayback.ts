@@ -98,6 +98,9 @@ export function useRoomPlayback({
   const lastEndedVersionRef = useRef<number | null>(null);
   const lastDriftCorrectionAtRef = useRef(0);
   const applyingRemoteRef = useRef(false);
+  const lastProgrammaticCmdAtRef = useRef(0);
+  const commandInFlightRef = useRef(false);
+  const queuedPlayActionRef = useRef<'PLAYING' | 'PAUSED' | null>(null);
 
   const recordClockOffsetSample = useCallback(
     (serverNow: number | undefined, sentAt: number, receivedAt: number) => {
@@ -124,12 +127,55 @@ export function useRoomPlayback({
         sourceEvent === 'conflict-sync' ||
         sourceEvent === 'enable-playback';
 
+      // If owner already tapped a newer opposite play/pause while an older command is in flight,
+      // absorb the server version without reverting their local player back.
+      if (
+        commandInFlightRef.current &&
+        queuedPlayActionRef.current &&
+        incoming.status !== queuedPlayActionRef.current
+      ) {
+        if (latestStateRef.current) {
+          latestStateRef.current = {
+            ...latestStateRef.current,
+            version: Math.max(latestStateRef.current.version, incoming.version),
+          };
+        }
+        return;
+      }
+
       // Reject strictly older revisions so out-of-order packets never revert UI
       if (
         latestStateRef.current &&
         (incoming.version < latestStateRef.current.version ||
           (incoming.version === latestStateRef.current.version && !forceApply))
       ) {
+        // On equal version, still re-align the local YouTube player if it drifted out of sync
+        const activePlayerCheck = playerRef.current;
+        if (
+          incoming.version === latestStateRef.current.version &&
+          incoming.videoId &&
+          activePlayerCheck.isReady &&
+          (activePlayerCheck.getLoadedVideoId?.() ?? activePlayerCheck.videoId) ===
+            incoming.videoId &&
+          Date.now() - lastProgrammaticCmdAtRef.current > 1200
+        ) {
+          const canPlayNow = isOwnerRef.current || isPlaybackEnabledRef.current;
+          if (
+            (incoming.status === 'PAUSED' || incoming.status === 'ENDED') &&
+            activePlayerCheck.playbackState === 'PLAYING'
+          ) {
+            lastProgrammaticCmdAtRef.current = Date.now();
+            activePlayerCheck.pause();
+          } else if (
+            incoming.status === 'PLAYING' &&
+            canPlayNow &&
+            (activePlayerCheck.playbackState === 'PAUSED' ||
+              activePlayerCheck.playbackState === 'CUED')
+          ) {
+            lastProgrammaticCmdAtRef.current = Date.now();
+            activePlayerCheck.play();
+          }
+        }
         logSyncDebug('ignored stale revision', {
           roomCode,
           sourceEvent,
@@ -225,6 +271,7 @@ export function useRoomPlayback({
       });
 
       applyingRemoteRef.current = true;
+      lastProgrammaticCmdAtRef.current = Date.now();
       try {
         // Case 1: New video needs to be loaded
         if (incoming.videoId && incoming.videoId !== loadedVideoId) {
@@ -289,6 +336,9 @@ export function useRoomPlayback({
     if (!roomCode) {
       latestStateRef.current = null;
       pendingStateRef.current = null;
+      commandInFlightRef.current = false;
+      queuedPlayActionRef.current = null;
+      lastProgrammaticCmdAtRef.current = 0;
       setState(null);
       setAutoplayBlocked(false);
       return;
@@ -403,6 +453,7 @@ export function useRoomPlayback({
       });
 
       applyingRemoteRef.current = true;
+      lastProgrammaticCmdAtRef.current = Date.now();
       try {
         activePlayer.play();
       } finally {
@@ -621,6 +672,139 @@ export function useRoomPlayback({
       });
   }, [roomCode, applyAuthoritativeState, recordClockOffsetSample]);
 
+  const flushPlayPauseAction = useCallback(
+    async (desired: 'PLAYING' | 'PAUSED', explicitPosSeconds?: number) => {
+      if (!roomCode || !isOwnerRef.current) return;
+      const activePlayer = playerRef.current;
+      const positionSeconds =
+        typeof explicitPosSeconds === 'number' && Number.isFinite(explicitPosSeconds)
+          ? explicitPosSeconds
+          : activePlayer.getLiveCurrentTime();
+
+      // Instant zero-lag local feedback for owner
+      lastProgrammaticCmdAtRef.current = Date.now();
+      applyingRemoteRef.current = true;
+      try {
+        if (desired === 'PAUSED') {
+          activePlayer.pause();
+        } else {
+          activePlayer.play();
+        }
+      } finally {
+        applyingRemoteRef.current = false;
+      }
+
+      if (latestStateRef.current) {
+        const optimistic: AuthoritativePlaybackState = {
+          ...latestStateRef.current,
+          status: desired,
+          positionSeconds,
+          computedPositionSeconds: positionSeconds,
+          serverTimestamp: Date.now() + serverClockOffsetRef.current,
+        };
+        latestStateRef.current = optimistic;
+        setState(optimistic);
+        setSyncError(null);
+      }
+
+      // Serialize rapid Play/Pause taps so expectedVersion never races into HTTP 409
+      if (commandInFlightRef.current) {
+        queuedPlayActionRef.current = desired;
+        return;
+      }
+
+      commandInFlightRef.current = true;
+      let nextAction: 'PLAYING' | 'PAUSED' | null = desired;
+      try {
+        while (nextAction) {
+          const actionToSend = nextAction;
+          queuedPlayActionRef.current = null;
+          const sendPos = playerRef.current.getLiveCurrentTime();
+          const expectedVersion: number | undefined = latestStateRef.current?.version;
+
+          logSyncDebug(
+            actionToSend === 'PAUSED' ? 'POST playback/pause' : 'POST playback/play',
+            {
+              roomCode,
+              videoId: latestStateRef.current?.videoId,
+              positionSeconds: sendPos,
+              expectedVersion,
+            },
+          );
+
+          const result =
+            actionToSend === 'PAUSED'
+              ? await pauseRoomPlaybackApi(roomCode, {
+                  positionSeconds: sendPos,
+                  commandId: generateCommandId(),
+                  expectedVersion,
+                })
+              : await playRoomPlaybackApi(roomCode, {
+                  positionSeconds: sendPos,
+                  commandId: generateCommandId(),
+                  expectedVersion,
+                });
+
+          if (!queuedPlayActionRef.current) {
+            applyAuthoritativeState(
+              result.state,
+              result.conflict
+                ? 'conflict-sync'
+                : actionToSend === 'PAUSED'
+                  ? 'playback:paused'
+                  : 'playback:started',
+            );
+          } else if (latestStateRef.current) {
+            latestStateRef.current = {
+              ...latestStateRef.current,
+              version: Math.max(latestStateRef.current.version, result.state.version),
+            };
+          }
+
+          nextAction = queuedPlayActionRef.current;
+        }
+      } catch (err) {
+        setSyncError(
+          err instanceof Error
+            ? err.message
+            : desired === 'PAUSED'
+              ? 'Unable to pause playback.'
+              : 'Unable to start playback.',
+        );
+        // Reconcile back to authoritative server state on failure
+        void fetchRoomPlaybackState(roomCode)
+          .then((fresh) => applyAuthoritativeState(fresh, 'conflict-sync'))
+          .catch(() => undefined);
+      } finally {
+        commandInFlightRef.current = false;
+      }
+    },
+    [roomCode, applyAuthoritativeState],
+  );
+
+  // Sync direct YouTube iframe play/pause taps by the owner to the room
+  useEffect(() => {
+    if (!roomCode || !isOwner || !player.isReady || applyingRemoteRef.current) {
+      return;
+    }
+    const current = latestStateRef.current;
+    if (
+      !current ||
+      !current.videoId ||
+      (player.getLoadedVideoId?.() ?? player.videoId) !== current.videoId ||
+      commandInFlightRef.current ||
+      Date.now() - lastProgrammaticCmdAtRef.current <= 1200
+    ) {
+      return;
+    }
+
+    if (player.playbackState === 'PAUSED' && current.status === 'PLAYING') {
+      void flushPlayPauseAction('PAUSED', player.getLiveCurrentTime());
+    } else if (player.playbackState === 'PLAYING' && current.status === 'PAUSED') {
+      void flushPlayPauseAction('PLAYING', player.getLiveCurrentTime());
+    }
+  }, [roomCode, isOwner, player, flushPlayPauseAction]);
+
   const play = useCallback(
     (track?: {
       videoId: string;
@@ -630,16 +814,38 @@ export function useRoomPlayback({
       positionSeconds?: number;
     }) => {
       if (!roomCode || !isOwner) return;
-      const positionSeconds = track?.positionSeconds ?? playerRef.current.getLiveCurrentTime();
+
+      // Resume current track through instant optimistic serialized queue
+      if (!track?.videoId) {
+        void flushPlayPauseAction('PLAYING', track?.positionSeconds);
+        return;
+      }
+
+      const positionSeconds = track.positionSeconds ?? 0;
+      lastProgrammaticCmdAtRef.current = Date.now();
+      applyingRemoteRef.current = true;
+      try {
+        playerRef.current.loadVideo(
+          {
+            videoId: track.videoId,
+            title: track.title ?? 'Synchronized Track',
+            channelTitle: track.channelTitle ?? 'SyncRoom',
+          },
+          { autoplay: true, startSeconds: positionSeconds },
+        );
+      } finally {
+        applyingRemoteRef.current = false;
+      }
+
       logSyncDebug('POST playback/play', {
         roomCode,
-        videoId: track?.videoId ?? latestStateRef.current?.videoId,
+        videoId: track.videoId,
         positionSeconds,
         expectedVersion: latestStateRef.current?.version,
       });
 
       void playRoomPlaybackApi(roomCode, {
-        ...(track ?? { positionSeconds }),
+        ...track,
         commandId: generateCommandId(),
         expectedVersion: latestStateRef.current?.version,
       })
@@ -653,34 +859,13 @@ export function useRoomPlayback({
           setSyncError(err instanceof Error ? err.message : 'Unable to start playback.');
         });
     },
-    [roomCode, isOwner, applyAuthoritativeState],
+    [roomCode, isOwner, applyAuthoritativeState, flushPlayPauseAction],
   );
 
   const pause = useCallback(() => {
     if (!roomCode || !isOwner) return;
-    const positionSeconds = playerRef.current.getLiveCurrentTime();
-    logSyncDebug('POST playback/pause', {
-      roomCode,
-      videoId: latestStateRef.current?.videoId,
-      positionSeconds,
-      expectedVersion: latestStateRef.current?.version,
-    });
-
-    void pauseRoomPlaybackApi(roomCode, {
-      positionSeconds,
-      commandId: generateCommandId(),
-      expectedVersion: latestStateRef.current?.version,
-    })
-      .then((result) => {
-        applyAuthoritativeState(
-          result.state,
-          result.conflict ? 'conflict-sync' : 'playback:paused',
-        );
-      })
-      .catch((err) => {
-        setSyncError(err instanceof Error ? err.message : 'Unable to pause playback.');
-      });
-  }, [roomCode, isOwner, applyAuthoritativeState]);
+    void flushPlayPauseAction('PAUSED');
+  }, [roomCode, isOwner, flushPlayPauseAction]);
 
   const seek = useCallback(
     (seconds: number) => {
